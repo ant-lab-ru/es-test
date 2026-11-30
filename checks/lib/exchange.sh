@@ -37,3 +37,21 @@ exchange_sent_at() {
 exchange_calls() {
 	awk -v command="$2" '/-->/ && $3 == command { n++ } END { print n + 0 }' "$1"
 }
+
+# exchange_command <нормализованный лог> <команда с аргументами> <номер вызова> — ответы
+# на N-й вызов команды, заданной целой строкой (нумерация с 1), по строке на ответ:
+# время отправки, время ответа, текст. Пробелы и табуляция сводятся к одному пробелу.
+exchange_command() {
+	awk -v wanted="$2" -v nth="$3" '
+		function squash(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+		/-->/ {
+			if (on) exit
+			if (squash(substr($0, index($0, "-->") + 3)) == squash(wanted) && ++seen == nth) {
+				on = 1
+				sent = $1
+			}
+			next
+		}
+		on && /<--/ { print sent "\t" $1 "\t" squash(substr($0, index($0, "<--") + 3)) }
+	' "$1"
+}
