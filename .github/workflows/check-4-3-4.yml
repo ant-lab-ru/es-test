@@ -37,7 +37,7 @@ jobs:
       - name: Инструменты сборки
         uses: ant-lab-ru/es-test/.github/actions/pico-toolchain@master
 
-      - name: Проверка
+      - name: Сборка и проверка журнала USB
         run: es-test/checks/check-4-3-4.sh student "$PROJECT_PATH"
         env:
           PROJECT_PATH: ${{ inputs.project }}
