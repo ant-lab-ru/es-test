@@ -20,18 +20,44 @@ else
 fi
 
 host_tests() {
-    local work target output required label
-    work="$(mktemp -d)"
-    if ! cmake -S "$HANDOUT" -B "$work" -G "Unix Makefiles" \
-        -DDISPLAY_STAGE="$stage" -DLIBS_DIR="$(cd "$FW_REPO" && pwd)/libs" > "$work/build.log" 2>&1 ||
-        ! cmake --build "$work" -- $MAKE_SHELL >> "$work/build.log" 2>&1; then
-        fail "Переносимые библиотеки собираются без Pico SDK"
-        note "Проверьте заголовки и цели CMake для этапа $stage."
-        excerpt "$(tail -20 "$work/build.log")"
-        rm -rf "$work"
-        return
+    local compiler work target output required label
+    local driver="$FW_LIBS/ili9341-driver" display="$FW_LIBS/display"
+    local driver_src="$driver" display_src="$display"
+    [ ! -d "$driver/src" ] || driver_src="$driver/src"
+    [ ! -d "$display/src" ] || display_src="$display/src"
+    # Для прежней раскладки заголовки лежат рядом с исходниками.
+    local -a driver_includes=(-I"$HANDOUT" -I"$driver" -I"$driver/include" -I"$driver/include/ili9341-driver")
+    local -a display_includes=(-I"$display" -I"$display/include" -I"$display/include/display")
+    local -a includes
+    local -a sources
+    local fixtures test driver_header display_header driver_contract=instance rect_callback=0
+    driver_header="$driver/include/ili9341-driver/ili9341-driver.h"
+    [ -f "$driver_header" ] || driver_header="$driver/ili9341-driver.h"
+    if [ -f "$driver_header" ]; then
+        local driver_code
+        driver_code="$(fw_code "$driver_header")"
+        if ! grep -q 'ili9341_driver_t' "$driver_code"; then
+            if grep -q 'ili9341_write_pixels' "$driver_code"; then
+                driver_contract=bus
+            else
+                driver_contract=display
+            fi
+        fi
+    else
+        driver_contract=display
     fi
-    ok "Переносимые библиотеки собираются без Pico SDK"
+    display_header="$display/include/display/display.h"
+    [ -f "$display_header" ] || display_header="$display/display.h"
+    if [ -f "$display_header" ] &&
+        grep -Eq '\([[:space:]]*\*[[:space:]]*write[[:space:]]*\)[[:space:]]*\([^,]*,[[:space:]]*display_rect_t' "$(fw_flat "$(fw_code "$display_header")")"; then
+        rect_callback=1
+    fi
+    compiler="$(command -v cc || command -v gcc)" || {
+        fail "Не найден компилятор C для тестов на компьютере"
+        note "Установите GCC для компьютера и проверьте, что gcc доступен в PATH."
+        return
+    }
+    work="$(mktemp -d)"
     for target in bus pixels geometry text; do
         case "$target" in
             bus) required=1; label="Транзакции SPI и восстановление MADCTL";;
@@ -40,8 +66,41 @@ host_tests() {
             text) required=4; label="Рисунок глифа, пробелы и границы строки";;
         esac
         [ "$stage" -ge "$required" ] || continue
-        if output="$(cd "$work" && ctest -R "^display-$target\$" --output-on-failure 2>&1)" &&
-            printf '%s\n' "$output" | grep -q '100% tests passed'; then
+        fixtures="$HANDOUT"
+        test="test-$target.c"
+        includes=("${driver_includes[@]}")
+        case "$target" in
+            bus)
+                sources=("$driver_src/ili9341-bus.c")
+                [ "$driver_contract" = instance ] || fixtures="$HANDOUT/legacy"
+                ;;
+            pixels)
+                sources=("$driver_src/ili9341-bus.c" "$driver_src/ili9341-driver.c")
+                if [ "$driver_contract" != instance ]; then
+                    fixtures="$HANDOUT/legacy"
+                    if [ "$driver_contract" = display ]; then
+                        includes+=("${display_includes[@]}")
+                    else
+                        test="test-pixels-write.c"
+                    fi
+                fi
+                ;;
+            geometry|text)
+                includes=("${display_includes[@]}")
+                sources=("$display_src/display-$target.c")
+                if [ -f "$display_src/display.c" ]; then
+                    sources+=("$display_src/display.c")
+                    if [ "$rect_callback" -ne 0 ]; then
+                        fixtures="$HANDOUT/legacy"
+                        includes+=(-DCOURSE_WRITE_ONLY)
+                    fi
+                else
+                    fixtures="$HANDOUT/legacy"
+                fi
+                ;;
+        esac
+        if output="$("$compiler" -std=c11 "${includes[@]}" "$fixtures/$test" "${sources[@]}" -o "$work/test-$target" 2>&1)" &&
+            output="$("$work/test-$target" 2>&1)"; then
             ok "$label"
         else
             fail "$label"
