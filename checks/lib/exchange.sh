@@ -42,9 +42,12 @@ exchange_calls() {
 # на N-й вызов команды, заданной целой строкой (нумерация с 1), по строке на ответ:
 # время отправки, время ответа, текст. В режиме verbatim пробелы команды сохраняются.
 exchange_command() {
-	awk -v wanted="$2" -v nth="$3" -v spacing="${4:-}" '
+	EXCHANGE_WANTED="$2" awk -v nth="$3" -v spacing="${4:-}" '
 		function squash(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
-		BEGIN { if (spacing != "verbatim") wanted = squash(wanted) }
+		BEGIN {
+			wanted = ENVIRON["EXCHANGE_WANTED"]
+			if (spacing != "verbatim") wanted = squash(wanted)
+		}
 		/-->/ {
 			if (on) exit
 			actual = substr($0, index($0, "-->") + 3)
